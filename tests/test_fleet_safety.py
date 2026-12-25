@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -75,7 +76,8 @@ class Safety(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
-        self.env = dict(os.environ, PATH=f"{self.tmp}:/usr/bin:/bin", FAKE=temp.name,
+        python_bin = Path(sys.executable).parent
+        self.env = dict(os.environ, PATH=f"{self.tmp}:{python_bin}:/usr/bin:/bin", FAKE=temp.name,
                         OS_CLOUD="fake", TARGET="prod", PILOT="", HOME=temp.name,
                         IGNORE_LOCAL_GROUP_VARS="1")
         for cmd in ("baremetal", "openstack"):

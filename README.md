@@ -2,6 +2,10 @@
 
 Repositorio dedicado al **aprovisionamiento masivo y desatendido de sistemas operativos por red** (PXE/iPXE + `cloud-init` / Preseed) en **hardware físico bare-metal** (servidores y PCs) desde un único inventario centralizado en `inventory/nodes.csv`.
 
+[![CI](https://github.com/RodriTrooCo9/Despligue-de-IMG-por-S.O/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RodriTrooCo9/Despligue-de-IMG-por-S.O/actions/workflows/ci.yml)
+
+Consulta el [registro de versiones](CHANGELOG.md) y la [guía de pruebas y publicación](CONTRIBUTING.md).
+
 ## 1. Variantes de Despliegue
 
 | Variante | Tecnología principal | RAM mínima en destino | Cuándo usarla | Comandos base |
@@ -19,7 +23,7 @@ Repositorio dedicado al **aprovisionamiento masivo y desatendido de sistemas ope
 Clona la rama `main` en tu estación de control:
 
 ```bash
-git clone -b main https://gitlab.agetic.gob.bo/agetic/agcs/automatizacion/pasantia/pasantes-2026/despliegue-so-cloud-init.git
+git clone -b main https://github.com/RodriTrooCo9/Despligue-de-IMG-por-S.O.git despliegue-so-cloud-init
 cd despliegue-so-cloud-init
 ```
 

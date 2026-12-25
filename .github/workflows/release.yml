@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publicar GitHub Release
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verificar etiqueta y preparar notas
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "La etiqueta debe tener el formato vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          awk -v heading="## [${RELEASE_TAG#v}]" '
+            /^## / {
+              if (found) exit
+              found = ($0 == heading)
+              next
+            }
+            found {
+              print
+              if (NF) has_notes = 1
+            }
+            END { if (!has_notes) exit 1 }
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md" || {
+            echo "Falta una entrada con notas para $RELEASE_TAG en CHANGELOG.md." >&2
+            exit 1
+          }
+      - name: Publicar versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "La versión $RELEASE_TAG ya está publicada."
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
