@@ -1,0 +1,8 @@
+{
+  "uuid": "node-{{ node_name }}-baremetal",
+  "hostname": "{{ node_name }}.{{ provisioning_domain | default('baremetal.local') }}",
+  "name": "{{ node_name }}",
+  "public_keys": {
+    "admin": "{{ ssh_public_key }}"
+  }
+}

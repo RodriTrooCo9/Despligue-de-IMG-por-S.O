@@ -1,0 +1,14 @@
+---
+debian_netboot_http_port: 8088
+debian_netboot_targets: {}
+debian_netboot_interface: "{{ pxe_iface }}"
+debian_netboot_address: "{{ pxe_ip }}/{{ pxe_subnet.split('/')[1] }}"
+debian_netboot_gateway: "{{ pxe_gateway }}"
+debian_netboot_dns: "{{ pxe_dns }}"
+debian_netboot_domain: "{{ provisioning_domain | default(cluster_domain | default('baremetal.local')) }}"
+debian_netboot_mirror: deb.debian.org
+debian_netboot_artifacts: "{{ playbook_dir }}/../../../artifacts/debian-netboot"
+debian_netboot_public_key_file: ""
+debian_netboot_target_user_password_hash: ""
+debian_netboot_target_user_password: ""
+debian_netboot_ssh_pwauth: null

@@ -1,0 +1,9 @@
+id,mac,hostname,ip,role,ram_gb,disk_gb,bmc_ip,cpus,boot_mode,root_device,user,mgmt_ip,password,image,driver,bmc_system_id
+node-03,00:00:00:00:00:03,pxe-controller,10.200.29.30,pxe_controller,16,128,,4,,,,192.168.1.30,,,,
+node-01,00:00:00:00:00:01,node-01,10.200.29.10,pxe_target,8,128,,4,uefi,serial=DISK-01,,,,,,
+node-02,00:00:00:00:00:02,node-02,10.200.29.20,pxe_target,16,128,,4,uefi,serial=DISK-02,,,,,,
+node-04,00:00:00:00:00:04,node-04,10.200.29.101,pxe_target,16,128,,4,uefi,serial=DISK-04,,,,,,
+node-05,00:00:00:00:00:05,node-05,10.200.29.102,pxe_target,16,128,,4,uefi,serial=DISK-05,,,,,,
+node-06,00:00:00:00:00:06,node-06,10.200.29.103,pxe_target,16,128,,4,uefi,serial=DISK-06,,,,,,
+node-07,00:00:00:00:00:07,node-07,10.200.29.111,pxe_target,8,128,,4,uefi,serial=DISK-07,,,,,,
+node-08,00:00:00:00:00:08,node-08,10.200.29.112,pxe_target,8,128,,4,uefi,serial=DISK-08,,,,,,

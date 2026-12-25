@@ -1,0 +1,72 @@
+---
+# ==============================================================================
+# Variables Globales de Aprovisionamiento Masivo de SO (Hardware Físico)
+# ==============================================================================
+
+ansible_ssh_private_key_file: "~/.ssh/id_ed25519"
+ansible_become: true
+ansible_become_method: sudo
+
+admin_user: "debian"
+pxe_ssh_user: "{{ admin_user }}"
+target_ssh_user: "{{ admin_user }}"
+
+# Si tu estación de trabajo no está en el switch aislado, habilita ProxyJump:
+# ansible_ssh_common_args: "-o ProxyJump={{ pxe_ssh_user }}@{{ pxe_mgmt_ip }} -o StrictHostKeyChecking=yes"
+ansible_ssh_common_args: >-
+  -o StrictHostKeyChecking=yes
+  -o ConnectTimeout=5
+
+provisioning_domain: "baremetal.local"
+
+# Red física aislada de aprovisionamiento
+pxe_subnet: "10.200.29.0/24"
+pxe_netmask: "255.255.255.0"
+pxe_gateway: "10.200.29.1"
+pxe_dns: "1.1.1.1"
+
+dhcp_range_start: "10.200.29.150"
+dhcp_range_end: "10.200.29.199"
+dhcp_lease_time: "1h"
+
+# Prefijo MAC (OUI de 3 octetos + 3 comodines = 6 octetos) del hardware físico
+pxe_allowed_mac_prefix: "64:00:6a:*:*:*"
+
+# Controlador PXE + Ironic
+pxe_ip: "10.200.29.30"
+pxe_mgmt_ip: "192.168.1.30"
+pxe_iface: "enp2s0"
+tftp_port: 69
+pxe_httpboot_port: 8089
+
+ironic_storage_root: "/srv/ironic"
+ironic_api_port: 6385
+ironic_container_image: "quay.io/metal3-io/ironic@sha256:361e0396cc8f31fc9a2a199ec5c9b6fe63abd8f3bb7970aa2e1e836fc8c854b7"
+ironic_default_boot_mode: "uefi"
+
+ipa_kernel_url: "https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-centos9-stable-2024.1.kernel"
+ipa_initramfs_url: "https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-centos9-stable-2024.1.initramfs"
+
+ironic_image_name: "debian-baremetal.qcow2"
+ironic_image_download_url: "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
+ironic_image_disk_format: "qcow2"
+ironic_image_root_gb: 20
+ironic_auto_download_image: true
+
+ironic_ssh_pubkey_file: "~/.ssh/id_ed25519.pub"
+
+# Credenciales del usuario destino (admin_user / target_ssh_user)
+# - target_user_password_hash: hash crypt SHA-512 ($6$...) o yescrypt ($y$...), generado con `openssl passwd -6`
+#   (alternativamente pasar `target_user_password` vía Ansible Vault o `-e`). Si es "", queda bloqueada y se exige llave SSH.
+# - target_ssh_pwauth: habilita autenticación por contraseña en SSH (requiere contraseña definida si es true).
+target_user_password_hash: ""
+target_ssh_pwauth: false
+
+ironic_extra_packages:
+  - python3
+  - curl
+
+provisioning_environment: prod
+ipa_kernel_sha256: "273164af36756dfa5acae328b5a803543e940eb02420815b6d92a3404c324674"
+ipa_initramfs_sha256: "052af54808fca1f5c273e131aaad70e630c654d00c69f21911117cb3ca90f66a"
+ironic_image_sha512: "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"

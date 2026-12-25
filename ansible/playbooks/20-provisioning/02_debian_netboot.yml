@@ -1,0 +1,12 @@
+---
+# ==============================================================================
+# Playbook: 02_debian_netboot.yml
+# Alternativa ligera independiente (Debian 13 Installer + preseed.cfg + iPXE)
+# ==============================================================================
+- name: "Preparar el controlador opcional de Debian netboot"
+  hosts: "{{ debian_netboot_controller | mandatory }}"
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  roles:
+    - debian_netboot

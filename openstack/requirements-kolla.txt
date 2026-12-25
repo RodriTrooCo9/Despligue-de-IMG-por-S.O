@@ -1,0 +1,2 @@
+ansible-core==2.18.20
+kolla-ansible==20.0.0

@@ -1,0 +1,16 @@
+{
+  "protect-repo-areas": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/protect_areas.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

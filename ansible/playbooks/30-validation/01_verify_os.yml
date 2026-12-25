@@ -1,0 +1,115 @@
+---
+- name: Verificar el controlador y seleccionar solo los destinos instalados
+  hosts: pxe_controller
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    mode: "{{ verify_mode | default('standalone') }}"
+    pilot: "{{ lookup('env', 'PILOT') }}"
+    selected: >-
+      {{ pilot.split(',') if pilot else
+      ((debian_netboot_targets | default({})).keys() | list if mode == 'netboot' else groups.pxe_targets) }}
+    http_port: "{{ debian_netboot_http_port | default(8088) if mode == 'netboot' else pxe_httpboot_port }}"
+    service_sets:
+      standalone: [dnsmasq, nginx, ironic-conductor]
+      netboot: [debian-netboot-dhcp, debian-netboot-http]
+      kolla: []
+  tasks:
+    - name: Validar el modo y los destinos
+      ansible.builtin.assert:
+        that:
+          - mode in service_sets
+          - groups.pxe_controller == [inventory_hostname]
+          - selected | length > 0
+          - selected | difference(groups.pxe_targets) | length == 0
+          - selected | intersect(groups.pxe_controller) | length == 0
+          - mode != 'netboot' or selected | difference(debian_netboot_targets.keys()) | length == 0
+
+    - name: Verificar unidades de la modalidad instalada
+      ansible.builtin.command: "systemctl is-active {{ item }}"
+      changed_when: false
+      loop: "{{ service_sets[mode] }}"
+
+    - name: Verificar el menú y los artefactos HTTP
+      ansible.builtin.uri:
+        url: "http://{{ pxe_ip }}:{{ http_port }}/{{ item }}"
+        method: HEAD
+        status_code: 200
+      register: asset
+      failed_when: asset.status != 200 or asset.content_length | default(0) | int < 1
+      loop: "{{ ['boot.ipxe', 'debian13/linux', 'debian13/initrd.gz'] if mode == 'netboot' else ['boot.ipxe', 'ipa/ipa.kernel', 'ipa/ipa.initramfs', 'images/' + ironic_image_name] }}"
+      when: mode != 'kolla'
+
+    - name: Comprobar los dos cargadores por TFTP
+      ansible.builtin.command:
+        argv: [curl, -fsS, --max-time, '15', --output, /dev/null, --write-out, '%{size_download}', "tftp://{{ pxe_ip }}/{{ item }}"]
+      register: tftp
+      changed_when: false
+      failed_when: tftp.rc != 0 or tftp.stdout | int < 1
+      loop: "{{ ['undionly.kpxe', 'snponly.efi' if mode == 'netboot' else 'ipxe.efi'] }}"
+      when: mode != 'kolla'
+
+    - name: Comprobar API Standalone
+      ansible.builtin.uri:
+        url: "http://{{ pxe_ip }}:{{ ironic_api_port }}/"
+      when: mode == 'standalone'
+
+    - name: Comprobar el estado en Kolla con las credenciales locales
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/../../../scripts/kolla/system_scope.sh", node, show, "{{ hostvars[item].cluster_hostname }}", -f, value, -c, provision_state]
+      delegate_to: localhost
+      vars:
+        ansible_become: false
+      changed_when: false
+      register: kolla_state
+      failed_when: kolla_state.rc != 0 or kolla_state.stdout | trim != 'active'
+      loop: "{{ selected }}"
+      when: mode == 'kolla'
+
+    - name: Buscar concesiones DHCP de los destinos en dnsmasq
+      ansible.builtin.command:
+        argv: [awk, -v, "now={{ now(fmt='%s') }}", -v, "mac={{ hostvars[item].mac | lower }}", 'tolower($2)==mac && ($1==0 || $1>now) {print $3}', /var/lib/misc/dnsmasq.leases]
+      register: leases
+      changed_when: false
+      failed_when: leases.rc != 0 or leases.stdout_lines | length != 1
+      when: mode == 'standalone' and hostvars[item].ip_mode | default('static') == 'dhcp'
+      loop: "{{ selected }}"
+
+    - name: Añadir destinos al grupo temporal de verificación
+      ansible.builtin.add_host:
+        name: "{{ item.item }}"
+        groups: installed_targets
+        ansible_host: "{{ item.stdout | default(hostvars[item.item].ansible_host | default(hostvars[item.item].cluster_hostname)) }}"
+      loop: "{{ leases.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+- name: Validar el arranque, identidad y sistema operativo
+  hosts: pxe_targets
+  gather_facts: false
+  tasks:
+    - name: Omitir destinos fuera del lote
+      ansible.builtin.meta: end_host
+      when: inventory_hostname not in groups.get('installed_targets', [])
+
+    - name: Esperar SSH y Python
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Esperar la configuración inicial
+      ansible.builtin.command: timeout 600 cloud-init status --wait
+      changed_when: false
+      when: verify_mode | default('standalone') != 'netboot'
+
+    - name: Leer datos del sistema
+      ansible.builtin.setup:
+
+    - name: Verificar identidad, red y versión instalada
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.hostname == cluster_hostname
+          - ansible_facts.distribution == expected_distribution | default('Debian')
+          - ansible_facts.distribution_major_version == expected_major_version | default('13') | string
+          - mac | lower in (ansible_facts.interfaces | map('extract', ansible_facts) | selectattr('macaddress', 'defined') | map(attribute='macaddress') | map('lower') | list)
+          - ip_mode | default('static') == 'dhcp' or ansible_host in ansible_facts.all_ipv4_addresses

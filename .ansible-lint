@@ -1,0 +1,18 @@
+---
+profile: min
+
+exclude_paths:
+  - .venv*/
+  - .git/
+  - artifacts/
+  - openstack/
+
+warn_list:
+  - experimental
+  - no-changed-when
+  - command-instead-of-module
+  - yaml
+  - line-length
+
+extra_vars:
+  debian_netboot_controller: pxe_controller

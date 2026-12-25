@@ -1,0 +1,29 @@
+# Generado automáticamente por Ansible para OpenStack Ironic Standalone
+# Excluye explícitamente al grupo pxe_controller
+nodes:
+{% for h in new_nodes | default(groups['baremetal']) | difference(groups['pxe_controller']) %}
+{% set node_hostname = hostvars[h].cluster_hostname | default(h) %}
+{% set node_static_ip = (hostvars[h].static_ip | default(hostvars[h].ansible_host | default('', true), true)) | string | trim %}
+{% set node_ip_mode = (hostvars[h].ip_mode | default('static' if (node_static_ip | length > 0) else 'dhcp', true)) | string | lower | trim %}
+  - name: "{{ node_hostname }}"
+    driver: "manual-management"
+    driver_info:
+      deploy_kernel: "http://{{ pxe_ip }}:{{ pxe_httpboot_port }}/ipa/ipa.kernel"
+      deploy_ramdisk: "http://{{ pxe_ip }}:{{ pxe_httpboot_port }}/ipa/ipa.initramfs"
+    properties:
+      cpus: {{ hostvars[h].cpus | default(2) | int }}
+      memory_mb: {{ (hostvars[h].ram_gb | default(4) | int) * 1024 }}
+      local_gb: {{ [((hostvars[h].disk_gb | default(30)) | int) - 8, 1] | max }}
+      cpu_arch: "{{ hostvars[h].cpu_arch | default('x86_64') }}"
+      capabilities: "boot_mode:{{ hostvars[h].boot_mode | default(ironic_default_boot_mode | default('uefi')) }}"
+{% if hostvars[h].root_device is defined and hostvars[h].root_device %}
+      root_device: {{ hostvars[h].root_device | to_json }}
+{% endif %}
+    extra:
+{% if node_ip_mode == 'static' and node_static_ip | length > 0 %}
+      ipv4_address: "{{ node_static_ip }}"
+{% endif %}
+      node_id: "{{ hostvars[h].node_id | default(h) }}"
+    ports:
+      - address: "{{ hostvars[h].mac | lower }}"
+{% endfor %}

@@ -1,0 +1,166 @@
+---
+# ==============================================================================
+# Role: ironic - OpenStack Ironic Standalone (Podman) y Enrolamiento Bare-Metal
+# ==============================================================================
+
+- name: "Validar requisitos de hardware y MAC para todos los nodos destino antes de enrolar"
+  ansible.builtin.assert:
+    that:
+      - (hostvars[item].cluster_hostname | default(item)) is match('^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$')
+      - hostvars[item].mac is defined
+      - hostvars[item].mac is match('^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
+      - (hostvars[item].ram_gb | default(4) | int) >= 4
+      - (hostvars[item].disk_gb | default(30) | int) > 8
+      - "[((hostvars[item].disk_gb | default(30)) | int) - 8, 1] | max >= (hostvars[item].root_gb | default(ironic_image_root_gb | default(20)) | int)"
+    fail_msg: >-
+      El nodo {{ item }} no cumple los requisitos mínimos de Ironic:
+      MAC válida (6 octetos), hostname RFC 1123, ram_gb >= 4, disk_gb > 8 y local_gb (disk_gb - 8) >= root_gb.
+  loop: "{{ groups['baremetal'] | difference(groups['pxe_controller']) }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: "Comprobar si Kolla OpenStack Ironic está activo en Docker"
+  ansible.builtin.command: docker ps -q --filter "name=ironic_conductor"
+  register: kolla_ironic_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Aviso de coexistencia con Kolla OpenStack Ironic"
+  ansible.builtin.fail:
+    msg: "Kolla OpenStack Ironic está activo en Docker. Se omite el despliegue Standalone en Podman para evitar colisiones en el puerto {{ ironic_api_port }}."
+  when: kolla_ironic_active.stdout | length > 0
+
+- name: "Instalar Podman y clientes de OpenStack e Ironic"
+  ansible.builtin.apt:
+    name:
+      - podman
+      - python3-openstackclient
+      - python3-ironicclient
+      - wakeonlan
+      - ipmitool
+      - curl
+      - wget
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: kolla_ironic_active.stdout | length == 0
+
+- name: "Crear estructura unificada de directorios para Ironic e imágenes"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ '0700' if item == '/opt/ironic/configdrives' else '0755' }}"
+  loop:
+    - "{{ ironic_storage_root }}"
+    - "{{ ironic_storage_root }}/html"
+    - "{{ ironic_storage_root }}/html/ipa"
+    - "{{ ironic_storage_root }}/html/images"
+    - "{{ ironic_storage_root }}/tftpboot"
+    - /var/lib/ironic
+    - /opt/ironic
+    - /opt/ironic/configdrives
+
+- name: Verificar o descargar IPA con sumas aprobadas
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ ironic_storage_root }}/html/ipa/{{ item.file }}"
+    checksum: "sha256:{{ item.digest }}"
+    mode: '0644'
+  loop:
+    - { url: "{{ ipa_kernel_url }}", file: ipa.kernel, digest: "{{ ipa_kernel_sha256 }}" }
+    - { url: "{{ ipa_initramfs_url }}", file: ipa.initramfs, digest: "{{ ipa_initramfs_sha256 }}" }
+
+- name: Verificar o descargar la imagen aprobada
+  ansible.builtin.get_url:
+    url: "{{ ironic_image_download_url }}"
+    dest: "{{ ironic_storage_root }}/html/images/{{ ironic_image_name }}"
+    checksum: "sha512:{{ ironic_image_sha512 }}"
+    mode: '0644'
+  when: ironic_auto_download_image | default(true) | bool
+
+# Metal3 presupone que SQLite es efímera. En Standalone se conserva entre arranques.
+- name: Activar escrituras síncronas en la base persistente de Ironic
+  ansible.builtin.copy:
+    dest: /opt/ironic/zz-persistence.conf
+    content: |
+      [database]
+      sqlite_synchronous = True
+    owner: root
+    group: root
+    mode: '0644'
+  register: ironic_persistence
+
+- name: "Desplegar servicio systemd de Ironic Standalone en Podman"
+  ansible.builtin.template:
+    src: ironic-conductor.service.j2
+    dest: /etc/systemd/system/ironic-conductor.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: ironic_service_unit
+  when: kolla_ironic_active.stdout | length == 0
+
+- name: "Recargar systemd y asegurar que ironic-conductor esté activo"
+  ansible.builtin.systemd:
+    name: ironic-conductor
+    daemon_reload: true
+    state: "{{ 'restarted' if ironic_service_unit.changed or ironic_persistence.changed else 'started' }}"
+    enabled: true
+  when: kolla_ironic_active.stdout | length == 0
+
+- name: "Esperar a que la API de Ironic responda en el puerto {{ ironic_api_port }}"
+  ansible.builtin.uri:
+    url: "http://{{ pxe_ip }}:{{ ironic_api_port }}/"
+    method: GET
+    status_code: 200
+  register: ironic_api_ready
+  retries: 36
+  delay: 5
+  until: ironic_api_ready.status == 200
+  when:
+    - kolla_ironic_active.stdout | length == 0
+    - not ansible_check_mode
+
+- name: Consultar los nombres registrados antes de enrolar
+  ansible.builtin.command: baremetal node list --fields name -f value
+  environment:
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  register: known_nodes
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Seleccionar los nodos nuevos del lote
+  ansible.builtin.set_fact:
+    new_nodes: "{{ new_nodes | default([]) + [item] }}"
+  loop: "{{ groups.pxe_targets | difference(groups.pxe_controller) }}"
+  when:
+    - not ansible_check_mode
+    - not lookup('env', 'PILOT') or item in lookup('env', 'PILOT').split(',')
+    - hostvars[item].cluster_hostname | default(item) not in known_nodes.stdout_lines
+
+- name: "Generar inventario declarativo baremetal.yaml desde Ansible"
+  ansible.builtin.template:
+    src: baremetal.yaml.j2
+    dest: /opt/ironic/baremetal.yaml
+    owner: root
+    group: root
+    mode: '0644'
+  when: new_nodes | default([]) | length > 0
+
+- name: "Enrolar nodos destino en OpenStack Ironic Standalone"
+  ansible.builtin.command: >
+    baremetal create /opt/ironic/baremetal.yaml
+  environment:
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  register: ironic_enroll
+  changed_when: "'Created node' in (ironic_enroll.stdout | default(''))"
+  failed_when: ironic_enroll.rc != 0
+  when:
+    - kolla_ironic_active.stdout | length == 0
+    - not ansible_check_mode
+    - new_nodes | default([]) | length > 0

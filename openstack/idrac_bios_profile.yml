@@ -1,0 +1,12 @@
+---
+# ==============================================================================
+# Perfil declarativo de BIOS para servidores Dell PowerEdge con iDRAC (Redfish)
+# Aplicado por scripts/kolla/configure_idrac_bios.py (make kolla-bios / kolla-bios-check)
+# ==============================================================================
+
+attributes:
+  BootMode: "Uefi"
+  SecureBoot: "Disabled"
+  AcPwrRcvry: "On"
+  ProcVirtualization: "Enabled"
+  EmbSata: "AhciMode"

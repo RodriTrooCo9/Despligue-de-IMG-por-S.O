@@ -1,0 +1,8 @@
+---
+# Copiar como inventory/prod/group_vars/all/netboot.yml y sustituir el ID.
+debian_netboot_public_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+debian_netboot_targets:
+  id-del-destino:
+    disk: /dev/sda
+    disk_id: ""
+    attempt: ""

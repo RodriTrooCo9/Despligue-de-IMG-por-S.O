@@ -1,0 +1,66 @@
+{% set _uuid = node_uuid | default('') %}
+{% set _hostname = node_hostname | default(cluster_hostname | default(inventory_hostname | default('node'))) %}
+{% set _domain = provisioning_domain | default(cluster_domain | default('baremetal.local')) %}
+{% set _fqdn = _hostname ~ '.' ~ _domain %}
+{% set _user = node_user | default(ansible_user | default(admin_user | default('debian'))) %}
+{% set _mac = (node_mac | default(mac | default(''))) | lower %}
+{% set _static_ip = (node_static_ip | default(static_ip | default(ansible_host | default('', true), true), true)) | string | trim %}
+{% set _ip_mode = (node_ip_mode | default(ip_mode | default('static' if (_static_ip | length > 0) else 'dhcp', true), true)) | string | lower | trim %}
+{% set _netmask = pxe_netmask | default('255.255.255.0') %}
+{% set _gateway = pxe_gateway | default('') %}
+{% set _dns = pxe_dns | default('') %}
+{% set _ssh_pubkey = (node_ssh_pubkey | default(ironic_ssh_pubkey | default(''))) | trim %}
+{% set _pw_hash = node_password_hash | default(target_user_password_hash | default('')) %}
+{% if (_pw_hash | length == 0) and ((target_user_password | default('')) | length > 0) %}
+{% set _pw_hash = target_user_password | password_hash('sha512') %}
+{% endif %}
+{% set _ssh_pwauth = (node_ssh_pwauth | default(target_ssh_pwauth | default(false))) | bool %}
+{% set _extra_packages = ironic_extra_packages | default([]) %}
+{% set _meta_data = {'uuid': _uuid, 'hostname': _hostname, 'name': _hostname} %}
+{% if _ssh_pubkey | length > 0 %}
+{% set _ = _meta_data.update({'public_keys': {'0': _ssh_pubkey}}) %}
+{% endif %}
+{% if _ip_mode == 'static' and (_static_ip | length > 0) %}
+{% set _net_entry = {'id': 'network0', 'type': 'ipv4', 'link': 'eth0', 'ip_address': _static_ip, 'netmask': _netmask} %}
+{% if _gateway | length > 0 %}
+{% set _ = _net_entry.update({'routes': [{'network': '0.0.0.0', 'netmask': '0.0.0.0', 'gateway': _gateway}]}) %}
+{% endif %}
+{% else %}
+{% set _net_entry = {'id': 'network0', 'type': 'ipv4_dhcp', 'link': 'eth0'} %}
+{% endif %}
+{% set _network_data = {
+  'links': [{'id': 'eth0', 'type': 'phy', 'ethernet_mac_address': _mac}],
+  'networks': [_net_entry]
+} %}
+{% if _dns | length > 0 %}
+{% set _ = _network_data.update({'services': [{'type': 'dns', 'address': _dns}]}) %}
+{% endif %}
+{% set _user_ns = namespace(lines=[
+  '  - name: ' ~ (_user | to_json),
+  '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
+  '    groups: sudo',
+  '    shell: /bin/bash',
+  '    lock_passwd: ' ~ ('false' if (_pw_hash | length > 0) else 'true')
+]) %}
+{% if _pw_hash | length > 0 %}
+{% set _user_ns.lines = _user_ns.lines + ['    passwd: ' ~ (_pw_hash | to_json)] %}
+{% endif %}
+{% if _ssh_pubkey | length > 0 %}
+{% set _user_ns.lines = _user_ns.lines + ['    ssh_authorized_keys:', '      - ' ~ (_ssh_pubkey | to_json)] %}
+{% endif %}
+{% set _user_data_yaml = (
+  '#cloud-config\n'
+  ~ 'hostname: ' ~ (_hostname | to_json) ~ '\n'
+  ~ 'fqdn: ' ~ (_fqdn | to_json) ~ '\n'
+  ~ 'manage_etc_hosts: true\n'
+  ~ 'ssh_pwauth: ' ~ ('true' if _ssh_pwauth else 'false') ~ '\n'
+  ~ 'users:\n'
+  ~ (_user_ns.lines | join('\n')) ~ '\n'
+  ~ 'package_update: ' ~ ('true' if (_extra_packages | length > 0) else 'false') ~ '\n'
+  ~ (('packages: ' ~ (_extra_packages | to_json) ~ '\n') if (_extra_packages | length > 0) else '')
+) %}
+{
+  "meta_data": {{ _meta_data | to_nice_json | indent(2) }},
+  "network_data": {{ _network_data | to_nice_json | indent(2) }},
+  "user_data": {{ _user_data_yaml | to_json }}
+}

@@ -1,0 +1,35 @@
+---
+# ==============================================================================
+# Playbook Maestro: site.yml
+# Orquestador exclusivo para Instalación Masiva de Sistemas Operativos
+#
+# Uso por fases / tags:
+#   ansible-playbook -i inventory/prod/hosts.yml ansible/site.yml --tags pxe --limit node-03
+#   ansible-playbook -i inventory/prod/hosts.yml ansible/site.yml --tags ironic --limit node-03
+#   ansible-playbook -i inventory/prod/hosts.yml ansible/site.yml --tags deploy --limit node-03
+#   ansible-playbook -i inventory/prod/hosts.yml ansible/site.yml --tags verify
+# ==============================================================================
+
+- name: "[Fase 10] Controlador PXE: dnsmasq DHCP/TFTP, iPXE y Nginx HTTPBoot"
+  import_playbook: playbooks/10-controller/01_pxe_controller.yml
+  tags:
+    - controller
+    - pxe
+
+- name: "[Fase 10] OpenStack Ironic Standalone: Podman, IPA y Enrolamiento"
+  import_playbook: playbooks/10-controller/02_ironic_deploy.yml
+  tags:
+    - controller
+    - ironic
+
+- name: "[Fase 20] Aprovisionamiento Masivo: Transición a available, config-drive y deploy"
+  import_playbook: playbooks/20-provisioning/01_ironic_mass_deploy.yml
+  tags:
+    - provisioning
+    - deploy
+
+- name: "[Fase 30] Validación: Servicios PXE/Ironic y acceso SSH a nodos instalados"
+  import_playbook: playbooks/30-validation/01_verify_os.yml
+  tags:
+    - validation
+    - verify

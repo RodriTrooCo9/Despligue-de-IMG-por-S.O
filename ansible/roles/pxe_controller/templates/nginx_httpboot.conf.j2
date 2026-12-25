@@ -1,0 +1,9 @@
+server {
+    listen {{ pxe_ip }}:{{ pxe_httpboot_port }};
+    server_name _;
+    root {{ ironic_storage_root }}/html;
+    autoindex off;
+    allow {{ pxe_subnet }};
+    deny all;
+    sendfile on;
+}

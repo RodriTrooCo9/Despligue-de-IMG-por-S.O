@@ -1,0 +1,109 @@
+{
+  "protected": [
+    {
+      "category": "secretos e inventario real",
+      "reason": "Contiene credenciales, llaves privadas o datos reales de nodos (ignorado por Git).",
+      "patterns": [
+        ".env",
+        "inventory/nodes.csv",
+        "inventory/*/env",
+        "inventory/*/vault.yml",
+        "ansible/keys/*",
+        "openstack/secrets/*"
+      ],
+      "exceptions": [
+        "ansible/keys/.gitkeep",
+        "ansible/keys/README.md",
+        "openstack/secrets/*.example*",
+        "openstack/secrets/README.md"
+      ]
+    },
+    {
+      "category": "archivos generados",
+      "reason": "Se genera automáticamente desde scripts de sincronización; edita la fuente y regenera.",
+      "patterns": [
+        "inventory/*/generated.yml",
+        "inventory/*/group_vars/all/netboot.yml",
+        "openstack/generated/*"
+      ],
+      "exceptions": [
+        "openstack/generated/.gitkeep"
+      ]
+    },
+    {
+      "category": "artefactos binarios",
+      "reason": "Almacena imágenes qcow2/img, kernels IPA y sumas verificadas; no editar manualmente.",
+      "patterns": [
+        "artifacts/*"
+      ],
+      "exceptions": [
+        "artifacts/.gitkeep",
+        "artifacts/README.md"
+      ]
+    },
+    {
+      "category": "fuera de alcance del repositorio",
+      "reason": "Este repositorio cubre únicamente instalación masiva de SO (sin Kubernetes/RKE2, Nexus, observabilidad ni bastion).",
+      "patterns": [
+        "kubernetes/*",
+        "rke2/*",
+        "nexus/*",
+        "monitoring/*",
+        "observability/*",
+        "bastion/*"
+      ],
+      "exceptions": []
+    }
+  ],
+  "areas": {
+    "ironic-standalone": {
+      "description": "Ironic Standalone (Podman), controlador PXE (dnsmasq/iPXE/Nginx) y cloud-init.",
+      "allowed": [
+        "ansible/site.yml",
+        "ansible/playbooks/10-controller/*",
+        "ansible/playbooks/20-provisioning/01_ironic_mass_deploy.yml",
+        "ansible/playbooks/30-validation/01_verify_os.yml",
+        "ansible/roles/ironic/*",
+        "ansible/roles/pxe_controller/*",
+        "cloud-init/*",
+        "tests/test_os_provisioning.py",
+        "tests/test_fleet_safety.py"
+      ]
+    },
+    "debian-netboot": {
+      "description": "Alternativa ligera Debian 13 Netboot + iPXE + preseed (sin Ironic).",
+      "allowed": [
+        "ansible/roles/debian_netboot/*",
+        "ansible/playbooks/20-provisioning/02_debian_netboot.yml",
+        "network/ipxe/debian-netboot/*",
+        "tests/test_debian_netboot.py"
+      ]
+    },
+    "openstack-kolla": {
+      "description": "Suite OpenStack Kolla (Glance + Ironic + Keystone) y perfil BIOS/iDRAC.",
+      "allowed": [
+        "openstack/*",
+        "scripts/kolla/*",
+        "tests/test_kolla_provisioning.py"
+      ]
+    },
+    "inventory-prod": {
+      "description": "Plantillas de inventario de producción, sincronización CSV y bootstrap SSH.",
+      "allowed": [
+        "inventory/nodes.example.csv",
+        "inventory/env.example",
+        "inventory/netboot.example.yml",
+        "inventory/prod/hosts.yml",
+        "inventory/prod/group_vars/all/vars.yml",
+        "scripts/sync_inventory_from_csv.py",
+        "scripts/targets.py",
+        "scripts/bootstrap/*",
+        "tests/test_csv_inventory_sync.py"
+      ]
+    },
+    "qa-verifier": {
+      "description": "Verificación en solo lectura (tests, syntax-check, lint, check-csv).",
+      "allowed": []
+    }
+  }
+}

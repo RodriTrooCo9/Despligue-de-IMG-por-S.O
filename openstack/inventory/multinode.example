@@ -1,0 +1,18 @@
+# Plantilla de inventario Kolla-Ansible (copiar a openstack/inventory/multinode)
+[control]
+pxe-controller ansible_host=<IP_CONTROLADOR> ansible_user=<USUARIO_SSH> ansible_ssh_private_key_file=~/.ssh/id_ed25519
+
+[network:children]
+control
+
+[compute:children]
+control
+
+[monitoring:children]
+control
+
+[storage:children]
+control
+
+[deployment]
+localhost ansible_connection=local

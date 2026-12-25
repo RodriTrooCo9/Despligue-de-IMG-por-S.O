@@ -1,0 +1,39 @@
+---
+# ==============================================================================
+# Catálogo declarativo de imágenes para OpenStack Glance (Opción 3: Kolla)
+# Usado por scripts/kolla/upload_glance_images.sh y scripts/kolla/enroll_nodes.sh
+# ==============================================================================
+
+ipa_kernel:
+  name: "ipa-kernel"
+  url: "https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-centos9-stable-2024.1.kernel"
+  checksum: "sha256:273164af36756dfa5acae328b5a803543e940eb02420815b6d92a3404c324674"
+  disk_format: "aki"
+  container_format: "aki"
+  filename: "ipa.kernel"
+
+ipa_initramfs:
+  name: "ipa-initramfs"
+  url: "https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-centos9-stable-2024.1.initramfs"
+  checksum: "sha256:052af54808fca1f5c273e131aaad70e630c654d00c69f21911117cb3ca90f66a"
+  disk_format: "ari"
+  container_format: "ari"
+  filename: "ipa.initramfs"
+
+default_os_image: "debian-13-amd64"
+
+os_images:
+  debian-13-amd64:
+    url: "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
+    checksum: "sha512:9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
+    disk_format: "qcow2"
+    container_format: "bare"
+    root_gb: 20
+    filename: "debian-13-generic-amd64.qcow2"
+  ubuntu-24.04-amd64:
+    url: "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img"
+    checksum: "sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"
+    disk_format: "qcow2"
+    container_format: "bare"
+    root_gb: 20
+    filename: "ubuntu-24.04-server-cloudimg-amd64.img"

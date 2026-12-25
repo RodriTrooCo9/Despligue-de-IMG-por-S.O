@@ -1,0 +1,60 @@
+# ==============================================================================
+# CONFIGURACIÓN DNSMASQ (GENERADA POR ANSIBLE)
+# Servidor DHCP, TFTP y Arranque PXE/iPXE para Subred Aislada
+# ==============================================================================
+
+interface={{ pxe_iface }}
+bind-interfaces
+listen-address={{ pxe_ip }}
+port=53
+
+# Salvaguarda perimetral: ignorar clientes DHCP no autorizados
+dhcp-ignore=tag:!known
+{% if pxe_allow_discovery | default(false) %}
+dhcp-mac=set:known,{{ pxe_allowed_mac_prefix }}
+{% endif %}
+
+# Gateway y DNS para la subred de aprovisionamiento
+{% if pxe_gateway | default('') | length > 0 %}
+dhcp-option=3,{{ pxe_gateway }}
+{% endif %}
+{% if pxe_dns | default('') | length > 0 %}
+dhcp-option=6,{{ pxe_dns }}
+{% endif %}
+
+# Rango dinámico efímero para inspección o enrolamiento inicial
+dhcp-range={{ dhcp_range_start }},{{ dhcp_range_end }},{{ pxe_netmask }},{{ dhcp_lease_time }}
+
+# ==============================================================================
+# RESERVAS ESTÁTICAS DE IP O DHCP DINÁMICO POR MAC (EXCLUYENDO pxe_controller)
+# ==============================================================================
+{% for h in pxe_reservations | default(groups['baremetal']) | difference(groups['pxe_controller']) %}
+{% set node_hostname = hostvars[h].cluster_hostname | default(h) %}
+{% set node_mac = hostvars[h].mac | lower %}
+{% set node_static_ip = (hostvars[h].static_ip | default(hostvars[h].ansible_host | default('', true), true)) | string | trim %}
+{% set node_ip_mode = (hostvars[h].ip_mode | default('static' if (node_static_ip | length > 0) else 'dhcp', true)) | string | lower | trim %}
+# Nodo {{ hostvars[h].node_id | default(h) }}: {{ node_hostname }} ({{ node_ip_mode }})
+{% if node_ip_mode == 'static' and node_static_ip | length > 0 %}
+dhcp-host={{ node_mac }},set:known,{{ node_static_ip }},{{ node_hostname }},infinite
+{% else %}
+dhcp-host={{ node_mac }},set:known,{{ node_hostname }},infinite
+{% endif %}
+{% endfor %}
+
+# Servidor TFTP integrado
+enable-tftp
+tftp-root={{ ironic_storage_root }}/tftpboot
+
+# Detección de cliente iPXE para evitar bucles de arranque
+dhcp-userclass=set:ipxe,iPXE
+
+# Si el cliente ya ejecuta iPXE, entregar script de arranque vía HTTP
+dhcp-boot=tag:ipxe,http://{{ pxe_ip }}:{{ pxe_httpboot_port }}/boot.ipxe
+
+# Si aún no es iPXE, entregar binario según arquitectura de firmware
+dhcp-match=set:bios,option:client-arch,0
+dhcp-boot=tag:!ipxe,tag:bios,undionly.kpxe
+
+dhcp-match=set:efi-x86_64,option:client-arch,7
+dhcp-match=set:efi-x86_64,option:client-arch,9
+dhcp-boot=tag:!ipxe,tag:efi-x86_64,ipxe.efi

@@ -1,0 +1,44 @@
+{%- set _hostname = node_hostname | default(cluster_hostname | default('debian')) -%}
+{%- set _domain = provisioning_domain | default(cluster_domain | default('')) -%}
+{%- set _fqdn = node_fqdn | default((_hostname ~ '.' ~ _domain) if (_domain | length > 0) else '') -%}
+{%- set _raw_pwauth = target_ssh_pwauth if target_ssh_pwauth is defined else (ssh_pwauth if ssh_pwauth is defined else false) -%}
+{%- set _ssh_pwauth = (_raw_pwauth == true) or ((_raw_pwauth | string | lower | trim) in ['true', 'yes', '1']) -%}
+{%- set _pw_hash = (target_user_password_hash | default('')) | trim -%}
+{%- set _has_pw = (_pw_hash | length) > 0 -%}
+{%- if lock_passwd is defined -%}
+{%-   set _lock_passwd = (lock_passwd == true) or ((lock_passwd | string | lower | trim) in ['true', 'yes', '1']) -%}
+{%- else -%}
+{%-   set _lock_passwd = not _has_pw -%}
+{%- endif -%}
+{%- set _ssh_key = (ssh_public_key | default(ssh_pub_key | default(''))) | trim -%}
+#cloud-config
+hostname: {{ _hostname | tojson }}
+{% if _fqdn | length > 0 %}
+fqdn: {{ _fqdn | tojson }}
+{% endif %}
+manage_etc_hosts: true
+package_update: true
+ssh_pwauth: {{ 'true' if _ssh_pwauth else 'false' }}
+users:
+  - name: {{ (admin_user | default('debian')) | tojson }}
+    gecos: System Admin
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    groups: sudo, adm
+    shell: /bin/bash
+    lock_passwd: {{ 'true' if _lock_passwd else 'false' }}
+{% if _has_pw %}
+    passwd: {{ _pw_hash | tojson }}
+{% endif %}
+{% if _ssh_key | length > 0 %}
+    ssh_authorized_keys:
+      - {{ _ssh_key | tojson }}
+{% endif %}
+
+packages:
+  - curl
+  - openssh-server
+  - python3
+  - qemu-guest-agent
+
+runcmd:
+  - systemctl enable --now ssh

@@ -1,0 +1,15 @@
+[Unit]
+Description=HTTP para Debian netboot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+LoadCredential=settings.json:/etc/debian-netboot/settings.json
+ExecStart=/usr/bin/python3 /opt/debian-netboot/server.py %d/settings.json
+DynamicUser=yes
+StateDirectory=debian-netboot
+StateDirectoryMode=0700
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

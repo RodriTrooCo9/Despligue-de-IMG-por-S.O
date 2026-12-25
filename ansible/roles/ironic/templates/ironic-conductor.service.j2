@@ -1,0 +1,31 @@
+[Unit]
+Description=OpenStack Ironic Standalone Conductor & API
+After=network-online.target nginx.service dnsmasq.service
+Wants=network-online.target
+
+[Service]
+Restart=always
+ExecStartPre=-/usr/bin/podman rm -f ironic-conductor
+# Montaje unificado /shared para que html y tftpboot compartan filesystem
+# y evitar [Errno 18] Invalid cross-device link en despliegues paralelos
+ExecStart=/usr/bin/podman run --name ironic-conductor \
+    --net=host \
+    --security-opt=no-new-privileges \
+    -v {{ ironic_storage_root }}:/shared:rw \
+    -v /var/lib/ironic:/data:rw \
+    -v /opt/ironic/zz-persistence.conf:/conf/ironic/zz-persistence.conf:ro \
+    -v /opt/ironic:/opt/ironic:shared \
+    -e LISTEN_ALL_INTERFACES=false \
+    -e IRONIC_ACCESS_PORT="{{ ironic_api_port }}" \
+    -e IRONIC_LISTEN_PORT="{{ ironic_api_port }}" \
+    -e HTTP_PORT="{{ pxe_httpboot_port }}" \
+    -e IRONIC_IP="{{ pxe_ip }}" \
+    -e PROVISIONING_INTERFACE="{{ pxe_iface }}" \
+    -e OS_AUTH_TYPE=none \
+    {{ ironic_container_image }} /bin/bash -ec 'if test -s /data/db/ironic.sqlite; then export IRONIC_SKIP_DBSYNC=true; fi; exec /usr/bin/runironic'
+ExecStop=/usr/bin/podman stop -t 45 ironic-conductor
+TimeoutStartSec=180
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+---
+# ==============================================================================
+# Playbook: 01_pxe_controller.yml
+# Despliega servidor DHCP (dnsmasq), TFTP iPXE y HTTPBoot Nginx en pxe_controller
+# ==============================================================================
+- name: "Servicios de Arranque por Red PXE / iPXE y Nginx HTTPBoot"
+  hosts: pxe_controller
+  become: true
+  roles:
+    - pxe_controller

@@ -1,0 +1,257 @@
+---
+# ==============================================================================
+# Role: ironic - Orquestación de Despliegue Masivo de SO (estilo Bifrost)
+# Flujo: enroll -> manage -> --no-automated-clean -> provide -> config-drive -> deploy
+# ==============================================================================
+
+- name: "Verificar si existe el archivo de llave pública SSH en la estación de control"
+  ansible.builtin.stat:
+    path: "{{ ironic_ssh_pubkey_file | expanduser }}"
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_become: false
+  check_mode: false
+  register: ironic_ssh_pubkey_stat
+  when: (ironic_ssh_pubkey_file | default('') | length) > 0
+
+- name: "Establecer llave pública SSH de administración (opcional si hay contraseña)"
+  ansible.builtin.set_fact:
+    ironic_ssh_pubkey: >-
+      {{
+        (ironic_ssh_pubkey | default('') | trim)
+        if ((ironic_ssh_pubkey | default('') | trim | length) > 0)
+        else (
+          (lookup('ansible.builtin.file', ironic_ssh_pubkey_file) | trim)
+          if (
+            (ironic_ssh_pubkey_file | default('') | length) > 0 and
+            (ironic_ssh_pubkey_stat.stat.exists | default(false))
+          )
+          else ''
+        )
+      }}
+
+- name: "Calcular lista de nodos destino (excluyendo pxe_controller)"
+  ansible.builtin.set_fact:
+    ironic_target_nodes: "{{ _pilot.split(',') if _pilot else (groups['pxe_targets'] | difference(groups['pxe_controller']) | sort) }}"
+    ironic_node_credentials: {}
+    ironic_plan: []
+  vars:
+    _pilot: "{{ lookup('env', 'PILOT') }}"
+
+- name: Validar selección de destinos y controlador
+  ansible.builtin.assert:
+    that:
+      - groups.pxe_controller == [inventory_hostname]
+      - ironic_target_nodes | length > 0
+      - ironic_target_nodes | difference(groups.pxe_targets) | length == 0
+      - ironic_target_nodes | intersect(groups.pxe_controller) | length == 0
+      - lookup('env', 'TARGET') | default(provisioning_environment, true) == provisioning_environment
+
+- name: "Resolver credenciales y parámetros de hardware por nodo destino"
+  no_log: true
+  ansible.builtin.set_fact:
+    ironic_plan: >-
+      {{ ironic_plan + [{'node_id': item, 'hostname': hostvars[item].cluster_hostname | default(item),
+      'mac': hostvars[item].mac | lower, 'root_device': hostvars[item].root_device | default(''), 'image': ironic_image_name}] }}
+    ironic_node_credentials: >-
+      {{
+        ironic_node_credentials | combine({
+          item: {
+            'ssh_pubkey': _node_pubkey,
+            'password_hash': _node_pw_hash,
+            'ssh_pwauth': (hostvars[item].target_ssh_pwauth | default(target_ssh_pwauth | default(false))) | bool,
+            'ram_gb': (hostvars[item].ram_gb | default(4)) | int,
+            'disk_gb': (hostvars[item].disk_gb | default(30)) | int,
+            'root_gb': (hostvars[item].root_gb | default(ironic_image_root_gb | default(20))) | int,
+            'local_gb': [((hostvars[item].disk_gb | default(30)) | int) - 8, 1] | max
+          }
+        })
+      }}
+  vars:
+    _node_pubkey: "{{ (hostvars[item].ironic_ssh_pubkey | default(ironic_ssh_pubkey | default(''))) | trim }}"
+    _raw_pw_hash: "{{ hostvars[item].target_user_password_hash | default(target_user_password_hash | default('')) }}"
+    _raw_pw_plain: "{{ hostvars[item].target_user_password | default(target_user_password | default('')) }}"
+    _node_pw_hash: >-
+      {{
+        _raw_pw_hash
+        if (_raw_pw_hash | length > 0)
+        else (
+          (_raw_pw_plain | password_hash('sha512'))
+          if (_raw_pw_plain | length > 0)
+          else ''
+        )
+      }}
+  loop: "{{ ironic_target_nodes }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: "Validar credenciales, MAC y requisitos de hardware antes del despliegue"
+  ansible.builtin.assert:
+    that:
+      - (hostvars[item].cluster_hostname | default(item)) is match('^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$')
+      - hostvars[item].mac is defined
+      - hostvars[item].mac | lower != mac | lower
+      - hostvars[item].boot_mode | default(ironic_default_boot_mode) in ['bios', 'uefi']
+      - hostvars[item].mac is match('^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
+      - (ironic_node_credentials[item].ssh_pubkey | length > 0) or (ironic_node_credentials[item].ssh_pwauth and ironic_node_credentials[item].password_hash | length > 0)
+      - (not ironic_node_credentials[item].ssh_pwauth) or (ironic_node_credentials[item].password_hash | length > 0)
+      - ironic_node_credentials[item].ram_gb >= 4
+      - ironic_node_credentials[item].disk_gb > 8
+      - ironic_node_credentials[item].local_gb >= ironic_node_credentials[item].root_gb
+    fail_msg: >-
+      Validación fallida para {{ item }}: requiere al menos una credencial (llave SSH o contraseña),
+      prohíbe target_ssh_pwauth=true sin contraseña, y exige MAC válida, ram_gb >= 4, disk_gb > 8 y local_gb >= root_gb.
+  loop: "{{ ironic_target_nodes }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: Comprobar la procedencia de la imagen incluso si ya existe
+  ansible.builtin.stat:
+    path: "{{ ironic_storage_root }}/html/images/{{ ironic_image_name }}"
+    checksum_algorithm: sha512
+  register: approved_image
+  failed_when: approved_image.stat.checksum | default('') != ironic_image_sha512
+
+- name: "Verificar existencia de la imagen de SO en el controlador"
+  ansible.builtin.stat:
+    path: "{{ ironic_storage_root }}/html/images/{{ ironic_image_name }}"
+    checksum_algorithm: sha256
+  register: ironic_image_info
+
+- name: "Asegurar que la imagen de SO existe antes de lanzar el deploy"
+  ansible.builtin.assert:
+    that:
+      - ironic_image_info.stat.exists
+    fail_msg: "No se encontró {{ ironic_storage_root }}/html/images/{{ ironic_image_name }}. Ejecuta primero 02_ironic_deploy.yml o copia la imagen."
+
+- name: "Calcular URL y hash SHA-256 de la imagen de SO"
+  ansible.builtin.set_fact:
+    ironic_image_sha256: "{{ ironic_image_info.stat.checksum }}"
+    ironic_image_url: "http://{{ pxe_ip }}:{{ pxe_httpboot_port }}/images/{{ ironic_image_name }}"
+
+- name: "Asegurar directorio de config-drives en el controlador"
+  ansible.builtin.file:
+    path: /opt/ironic/configdrives
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Validar identidad y disco antes de cambiar estados
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ lookup('file', role_path + '/files/fleet.py') }}", --before-manage]
+    stdin: "{{ {'target': provisioning_environment, 'nodes': ironic_plan} | to_json }}"
+  environment:
+    TARGET: "{{ provisioning_environment }}"
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  register: ironic_initial
+  changed_when: false
+
+- name: "Transicionar nodos de enroll/manageable a available (sin automated clean)"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    NODE="{{ (ironic_initial.stdout | from_json)[hostvars[item].cluster_hostname | default(item)] }}"
+    BOOT_MODE={{ hostvars[item].boot_mode | default(ironic_default_boot_mode | default('uefi')) | quote }}
+    STATE="$(baremetal node show "$NODE" -f value -c provision_state)"
+    if [ "$STATE" = "enroll" ]; then
+      baremetal node set "$NODE" --property capabilities="boot_mode:${BOOT_MODE}"
+      baremetal node manage "$NODE" --wait 60
+      baremetal node set "$NODE" --no-automated-clean
+      baremetal node provide "$NODE" --wait 120
+    elif [ "$STATE" = "manageable" ]; then
+      baremetal node set "$NODE" --property capabilities="boot_mode:${BOOT_MODE}"
+      baremetal node set "$NODE" --no-automated-clean
+      baremetal node provide "$NODE" --wait 120
+    fi
+  args:
+    executable: /bin/bash
+  environment:
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  loop: "{{ ironic_target_nodes }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: Verificar identidad, puertos, estado y disco de todo el lote
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ lookup('file', role_path + '/files/fleet.py') }}"]
+    stdin: "{{ {'target': provisioning_environment, 'nodes': ironic_plan} | to_json }}"
+  environment:
+    TARGET: "{{ provisioning_environment }}"
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  register: ironic_checked
+  changed_when: false
+
+- name: Mostrar plan de instalación validado
+  ansible.builtin.debug:
+    var: ironic_checked.stderr_lines
+
+- name: Guardar UUID validados
+  ansible.builtin.set_fact:
+    ironic_ids: "{{ ironic_checked.stdout | from_json }}"
+  failed_when: (ironic_initial.stdout | from_json) != (ironic_checked.stdout | from_json)
+
+- name: "Generar archivo config-drive JSON por cada nodo destino"
+  no_log: true
+  ansible.builtin.template:
+    src: configdrive.json.j2
+    dest: "/opt/ironic/configdrives/{{ hostvars[item].cluster_hostname | default(item) }}.json"
+    owner: root
+    group: root
+    mode: '0600'
+  vars:
+    node_uuid: "{{ ironic_ids[node_hostname] }}"
+    node_hostname: "{{ hostvars[item].cluster_hostname | default(item) }}"
+    node_user: "{{ hostvars[item].ansible_user | default(admin_user | default('debian')) }}"
+    node_mac: "{{ hostvars[item].mac | lower }}"
+    node_static_ip: "{{ (hostvars[item].static_ip | default(hostvars[item].ansible_host | default('', true), true)) | string | trim }}"
+    node_ip_mode: "{{ (hostvars[item].ip_mode | default('static' if ((hostvars[item].static_ip | default(hostvars[item].ansible_host | default('', true), true)) | string | trim | length > 0) else 'dhcp', true)) | string | lower | trim }}"
+    node_ssh_pubkey: "{{ ironic_node_credentials[item].ssh_pubkey }}"
+    node_password_hash: "{{ ironic_node_credentials[item].password_hash }}"
+    node_ssh_pwauth: "{{ ironic_node_credentials[item].ssh_pwauth }}"
+  loop: "{{ ironic_target_nodes }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: "Configurar instance_info y lanzar baremetal node deploy en nodos available"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    NAME="{{ hostvars[item].cluster_hostname | default(item) }}"
+    NODE="{{ ironic_ids[hostvars[item].cluster_hostname | default(item)] }}"
+    STATE="$(baremetal node show "$NODE" -f value -c provision_state)"
+    if [ "$STATE" = "available" ] || [ "$STATE" = "deploy failed" ]; then
+      if [ "$STATE" = "deploy failed" ]; then
+        baremetal node undeploy "$NODE" --wait 60
+      fi
+      baremetal node set "$NODE" \
+        --instance-info image_source="{{ ironic_image_url }}" \
+        --instance-info image_os_hash_algo=sha256 \
+        --instance-info image_os_hash_value="{{ ironic_image_sha256 }}" \
+        --instance-info image_disk_format="{{ ironic_image_disk_format }}" \
+        --instance-info root_gb="{{ ironic_node_credentials[item].root_gb }}"
+      baremetal node deploy "$NODE" --config-drive "/opt/ironic/configdrives/${NAME}.json"
+    else
+      echo "Estado inesperado: $STATE" >&2
+      exit 1
+    fi
+  args:
+    executable: /bin/bash
+  environment:
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  loop: "{{ ironic_target_nodes }}"
+  loop_control:
+    label: "{{ hostvars[item].cluster_hostname | default(item) }}"
+
+- name: Esperar a que todos los destinos lleguen a active tras el arranque PXE
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ lookup('file', role_path + '/files/fleet.py') }}", --wait, "{{ ironic_wait_seconds | default(1800) }}"]
+    stdin: "{{ {'target': provisioning_environment, 'nodes': ironic_plan} | to_json }}"
+  environment:
+    TARGET: "{{ provisioning_environment }}"
+    OS_AUTH_TYPE: none
+    OS_ENDPOINT: "http://{{ pxe_ip }}:{{ ironic_api_port }}"
+  changed_when: false

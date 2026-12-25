@@ -1,0 +1,137 @@
+---
+# ==============================================================================
+# Role: pxe_controller - DHCP (dnsmasq), TFTP, iPXE y HTTPBoot Nginx
+# ==============================================================================
+
+- name: Seleccionar únicamente las reservas del lote solicitado
+  ansible.builtin.set_fact:
+    pxe_reservations: "{{ lookup('env', 'PILOT').split(',') if lookup('env', 'PILOT') else groups.pxe_targets }}"
+
+- name: Validar controlador, destinos y formato del prefijo MAC
+  ansible.builtin.assert:
+    that:
+      - groups.pxe_controller == [inventory_hostname]
+      - pxe_reservations | difference(groups.pxe_targets) | length == 0
+      - pxe_reservations | intersect(groups.pxe_controller) | length == 0
+      - mac | lower not in (pxe_reservations | map('extract', hostvars, 'mac') | map('lower') | list)
+      - pxe_allowed_mac_prefix is match('^(([0-9a-fA-F]{2}|[*]):){5}([0-9a-fA-F]{2}|[*])$')
+
+- name: "Comprobar si Kolla OpenStack gestiona los servicios de red/boot en Docker"
+  ansible.builtin.command: docker ps -q --filter "name=ironic_dnsmasq"
+  register: kolla_ironic_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Aviso de coexistencia con Kolla OpenStack"
+  ansible.builtin.fail:
+    msg: "Kolla OpenStack (ironic_dnsmasq/ironic_http) está activo en Docker. Se omite el arranque de dnsmasq y nginx locales para evitar colisión de puertos 67, 69 y {{ pxe_httpboot_port }}."
+  when: kolla_ironic_active.stdout | length > 0
+
+- name: "Desplegar e iniciar servicios PXE/DHCP/TFTP/HTTPBoot locales (omitido si Kolla está activo)"
+  when: kolla_ironic_active.stdout | length == 0
+  block:
+    - name: "Instalar paquetes del controlador PXE (dnsmasq, ipxe, nginx)"
+      ansible.builtin.apt:
+        name:
+          - dnsmasq
+          - ipxe
+          - nginx
+          - wget
+          - curl
+        # Evita iniciar dnsmasq/nginx con la configuración de fábrica.
+        policy_rc_d: 101
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: apt_install_pxe
+      retries: 5
+      delay: 10
+      until: apt_install_pxe is success
+
+    - name: "Crear estructura unificada de directorios para TFTP e HTTPBoot"
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - "{{ ironic_storage_root }}"
+        - "{{ ironic_storage_root }}/html"
+        - "{{ ironic_storage_root }}/html/ipa"
+        - "{{ ironic_storage_root }}/html/images"
+        - "{{ ironic_storage_root }}/tftpboot"
+
+    - name: "Crear enlaces simbólicos compatibles /httpboot y /tftpboot hacia almacenamiento unificado"
+      ansible.builtin.file:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        state: link
+        force: true
+      loop:
+        - { src: "{{ ironic_storage_root }}/html", dest: "/httpboot" }
+        - { src: "{{ ironic_storage_root }}/tftpboot", dest: "/tftpboot" }
+
+    - name: "Copiar bootloaders iPXE a {{ ironic_storage_root }}/tftpboot"
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        mode: '0644'
+      loop:
+        - { src: "/usr/lib/ipxe/undionly.kpxe", dest: "{{ ironic_storage_root }}/tftpboot/undionly.kpxe" }
+        - { src: "/usr/lib/ipxe/ipxe.efi", dest: "{{ ironic_storage_root }}/tftpboot/ipxe.efi" }
+
+    - name: "Preparar boot.ipxe sin sobrescribir el menú HTTP generado por Ironic"
+      ansible.builtin.template:
+        src: boot.ipxe.j2
+        dest: "{{ item }}"
+        force: "{{ item != ironic_storage_root + '/html/boot.ipxe' }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - "{{ ironic_storage_root }}/tftpboot/boot.ipxe"
+        - "{{ ironic_storage_root }}/html/boot.ipxe"
+
+    - name: "Desplegar configuración declarativa de dnsmasq"
+      ansible.builtin.template:
+        src: dnsmasq.conf.j2
+        dest: /etc/dnsmasq.conf
+        owner: root
+        group: root
+        mode: '0644'
+        validate: "{{ omit if ansible_check_mode else '/usr/sbin/dnsmasq --test --conf-file=%s' }}"
+      notify: Restart dnsmasq
+
+    - name: "Desplegar configuración Nginx para streaming HTTP /httpboot"
+      ansible.builtin.template:
+        src: nginx_httpboot.conf.j2
+        dest: /etc/nginx/sites-available/httpboot
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart nginx
+
+    - name: "Habilitar sitio httpboot en Nginx"
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/httpboot
+        dest: /etc/nginx/sites-enabled/httpboot
+        state: link
+      notify: Restart nginx
+
+    - name: "Eliminar sitio default de Nginx si existe"
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Restart nginx
+
+    - name: "Asegurar que dnsmasq y nginx estén activos y habilitados"
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop:
+        - nginx
+        - dnsmasq

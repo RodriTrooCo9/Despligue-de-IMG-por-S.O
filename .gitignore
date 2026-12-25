@@ -1,0 +1,69 @@
+# ==============================================================================
+# GITIGNORE: INSTALACIÓN MASIVA DE SISTEMAS OPERATIVOS (IRONIC / PXE / NETBOOT)
+# ==============================================================================
+
+# Secretos, credenciales e inventario CSV real (puede contener contraseñas por nodo)
+.env
+inventory/nodes.csv
+!inventory/nodes.example.csv
+inventory/**/env
+inventory/**/vault.yml
+!inventory/**/vault.yml.example
+!inventory/**/env.example
+.vault_pass*
+ansible/.vault_pass*
+
+# Llaves SSH privadas y certificados
+*.id_ed25519*
+*.id_rsa*
+*.pem
+*.key
+*.crt
+cluster_key
+ansible/keys/*
+!ansible/keys/.gitkeep
+!ansible/keys/README.md
+
+# OpenStack Kolla credenciales reales y artefactos generados
+openstack/secrets/*
+!openstack/secrets/*.example*
+!openstack/secrets/README.md
+openstack/inventory/*
+!openstack/inventory/*.example
+!openstack/inventory/README.md
+openstack/generated/*
+!openstack/generated/.gitkeep
+
+# Artefactos pesados e imágenes de disco
+artifacts/*
+!artifacts/.gitkeep
+!artifacts/README.md
+*.qcow2
+*.iso
+*.raw
+*.img
+*.kernel
+*.initramfs
+*.tar.gz
+
+# Entornos virtuales y cachés Python
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Temporales y editores
+*.log
+*.retry
+*.bak
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json
+
+inventory/*/generated.yml
+inventory/*/group_vars/all/netboot.yml
+inventory/*/group_vars/all/local.yml

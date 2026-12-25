@@ -1,0 +1,14 @@
+---
+# ==============================================================================
+# Playbook: 01_ironic_mass_deploy.yml
+# Orquesta el despliegue masivo de SO (estilo Bifrost):
+#   enroll -> manage -> --no-automated-clean -> provide -> config-drive -> deploy
+# ==============================================================================
+- name: "Aprovisionamiento Masivo de SO vía OpenStack Ironic Standalone"
+  hosts: pxe_controller
+  become: true
+  tasks:
+    - name: "Ejecutar flujo de despliegue masivo en el rol ironic"
+      ansible.builtin.include_role:
+        name: ironic
+        tasks_from: mass_deploy.yml

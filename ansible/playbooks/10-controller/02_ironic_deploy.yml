@@ -1,0 +1,10 @@
+---
+# ==============================================================================
+# Playbook: 02_ironic_deploy.yml
+# Despliega OpenStack Ironic Standalone (Podman), descarga IPA e imagen y enrola nodos
+# ==============================================================================
+- name: "OpenStack Ironic Standalone y Enrolamiento Bare-Metal"
+  hosts: pxe_controller
+  become: true
+  roles:
+    - ironic

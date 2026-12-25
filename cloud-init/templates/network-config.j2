@@ -1,0 +1,28 @@
+{%- set _mac = (node_mac | default('')) | lower | trim -%}
+{%- set _ip = (node_ip | default('')) | trim -%}
+{%- set _mode = (node_ip_mode | default('static' if (_ip | length > 0) else 'dhcp')) | lower | trim -%}
+{%- set _use_dhcp = (_mode == 'dhcp') or (_ip | length == 0) or ((_ip | lower) == 'dhcp') -%}
+{%- set _prefix = node_prefix | default(24) -%}
+{%- set _gw = (gateway_ip | default('')) | trim -%}
+{%- set _dns = (dns_ip | default('')) | trim -%}
+version: 2
+ethernets:
+  eth0:
+    match:
+      macaddress: "{{ _mac }}"
+{% if _use_dhcp %}
+    dhcp4: true
+{% else %}
+    addresses:
+      - {{ _ip }}/{{ _prefix }}
+{% if _gw | length > 0 %}
+    routes:
+      - to: default
+        via: {{ _gw }}
+{% endif %}
+{% if _dns | length > 0 %}
+    nameservers:
+      addresses:
+        - {{ _dns }}
+{% endif %}
+{% endif %}
