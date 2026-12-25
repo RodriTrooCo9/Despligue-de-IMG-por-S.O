@@ -2,7 +2,7 @@
 
 ## Ejecutar las verificaciones
 
-Instala Python 3.14, Git y Make. Desde la raíz del repositorio ejecuta los comandos siguientes, compatibles con fish.
+Instala Python 3.14, Git, Make y `xorriso` para las pruebas de config-drive. Desde la raíz del repositorio ejecuta los comandos siguientes, compatibles con fish.
 
 ```sh
 python3 -m venv .venv-lint
